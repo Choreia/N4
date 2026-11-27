@@ -1267,7 +1267,7 @@ function render(){
   document.getElementById('tabs').innerHTML=tabs.map(function(t){return '<button class="'+(tab===t.id?'on':'')+'" onclick="setTab(\''+t.id+'\')">'+t.l+'</button>';}).join('');
   var m=document.getElementById('main');
   if(dataLoadError){m.innerHTML='<div class="emptybox">Could not load data.<br><button class="btn small" onclick="reload()">Retry</button></div>';return;}
-  if(tab==='study')m.innerHTML=quiz?renderQuiz():renderStudyHome();
+  if(tab==='study')m.innerHTML=quiz?(quiz.done?renderResult():renderQuiz()):renderStudyHome();
   else if(tab==='voice')m.innerHTML=renderVoice();
   else if(tab==='progress')m.innerHTML=renderProgress();
   else if(tab==='test')m.innerHTML=renderTest();
@@ -1298,7 +1298,7 @@ function learnerLevel(email,c){c=c||course;var v=String(sheetSettings[levelKey(e
 function levelIdx(email,c){c=c||course;return LEVELS[c].indexOf(learnerLevel(email,c));}
 async function setLearnerLevel(email,c,lv,reason){
   if(LEVELS[c].indexOf(lv)===-1)return;
-  try{await saveSetting(levelKey(email,c),lv);var hist=String(sheetSettings['levelhist:'+(email||currentUser.email).toLowerCase()+':'+c]||'');hist=(hist?hist+';':'')+todayISO()+':'+lv+(reason?'('+reason+')':'');await saveSetting('levelhist:'+(email||currentUser.email).toLowerCase()+':'+c,hist.slice(-400));}
+  try{await saveSetting(levelKey(email,c),lv);await saveSetting(levelAtKey(email,c),nowISO());var hist=String(sheetSettings['levelhist:'+(email||currentUser.email).toLowerCase()+':'+c]||'');hist=(hist?hist+';':'')+todayISO()+':'+lv+(reason?'('+reason+')':'');await saveSetting('levelhist:'+(email||currentUser.email).toLowerCase()+':'+c,hist.slice(-400));}
   catch(e){showToast('Level save failed: '+e.message);return;}
   render();
 }
@@ -1312,7 +1312,8 @@ function levelSelect(email){
 function autoLevelCheck(){
   var email=currentUser.email.toLowerCase();var ss=setSessions(email).slice(0,2);if(!ss.length)return null;
   var lv=learnerLevel(email,course);var since=lastLevelChangeDate(email,course);
-  ss=ss.filter(function(a){return (a[0].at||'').slice(0,10)>=since;});if(!ss.length)return null; // レベル変更前のセットは数えない
+  var at=String(sheetSettings[levelAtKey(email,course)]||'');
+  ss=ss.filter(function(a){var t=a[0].at||'';return at?t>at:t.slice(0,10)>=since;});if(!ss.length)return null; // レベル変更前のセットは数えない(levelat=変更時刻。無ければ従来の日付比較)
   var st=ss.map(stats);
   var strong=st[0].acc>=90&&st[0].n>=setSize()*0.8; // 直近1セットで90%以上 → すぐ上げる
   var weak=st.length>=2&&st.every(function(s){return s.acc<50;});
@@ -1321,6 +1322,7 @@ function autoLevelCheck(){
   if(weak&&i>0)return {to:LEVELS[course][i-1],dir:'down'};
   return null;
 }
+function levelAtKey(email,c){return 'levelat:'+(email||currentUser.email).toLowerCase()+':'+c;} // 2026-11-27: 同じセットで何段も上がる不具合(結果画面→最終問題が再表示→「結果を見る」再押下で再判定)の対策
 function lastLevelChangeDate(email,c){var h=String(sheetSettings['levelhist:'+email+':'+c]||'');var parts=h.split(';').filter(Boolean);return parts.length?parts[parts.length-1].slice(0,10):'';}
 // ==================== Question generation (via Worker) ====================
 var generating=false;
@@ -1547,7 +1549,7 @@ function answer(letter){
   queueLog({at:nowISO(),email:currentUser.email,name:currentUser.name,session:quiz.session,qid:it.q.id,cat:it.q.cat,q:it.q.q,choice:chosen,correct:it.correct?'1':'0',sec:String(it.sec),course:course});
   render();
 }
-function nextQ(){if(quiz.i+1<quiz.items.length){quiz.i++;render();}else{quiz.done=true;document.getElementById('main').innerHTML=renderResult();if(quiz.cat==='set'){var ch=autoLevelCheck();if(ch){var from=learnerLevel();setLearnerLevel(currentUser.email,course,ch.to,'auto').then(function(){showToast((ch.dir==='up'?T('leveledup'):T('leveleddown'))+' '+from+' → '+ch.to);});}}}}
+function nextQ(){if(quiz.done){render();return;}if(quiz.i+1<quiz.items.length){quiz.i++;render();}else{quiz.done=true;document.getElementById('main').innerHTML=renderResult();if(quiz.cat==='set'&&!quiz.levelChecked){quiz.levelChecked=true;var ch=autoLevelCheck();if(ch){var from=learnerLevel();setLearnerLevel(currentUser.email,course,ch.to,'auto').then(function(){showToast((ch.dir==='up'?T('leveledup'):T('leveleddown'))+' '+from+' → '+ch.to);});}}}}
 function quitQuiz(){clearInterval(_timerIv);quiz=null;render();}
 function renderResult(){
   var n=quiz.items.length,c=quiz.items.filter(function(x){return x.correct;}).length;var secs=quiz.items.reduce(function(s,x){return s+(x.sec||0);},0);
